@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, ElementRef, ViewChild, AfterViewChecked } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, OnInit, ElementRef, ViewChild } from '@angular/core';
 import { CommonModule } from '@angular/common';
 import { ActivatedRoute } from '@angular/router';
 import { FormsModule } from '@angular/forms';
@@ -251,7 +251,7 @@ interface ChatMessage {
     }
   `]
 })
-export class AIChatComponent implements OnInit, AfterViewChecked {
+export class AIChatComponent implements OnInit {
   @ViewChild('messagesContainer') private messagesContainer!: ElementRef;
 
   projectId!: number;
@@ -275,32 +275,27 @@ export class AIChatComponent implements OnInit, AfterViewChecked {
     });
   }
 
-  ngAfterViewChecked(): void {
-    this.scrollToBottom();
-  }
-
   loadChatHistory(): void {
     this.isLoading = true;
     this.cdr.markForCheck();
 
     this.aiChatService.getChatHistory(this.projectId).subscribe({
       next: (history: ChatHistoryDto[]) => {
-        this.messages = [];
-        history.forEach(item => {
-          this.messages.push({
+        this.messages = history.flatMap(item => [
+          {
             sender: 'user',
             text: item.question,
             timestamp: new Date(item.createdAt)
-          });
-          this.messages.push({
+          },
+          {
             sender: 'ai',
             text: item.answer,
             timestamp: new Date(item.createdAt)
-          });
-        });
+          }
+        ]);
         this.isLoading = false;
         this.cdr.markForCheck();
-        this.scrollToBottom();
+        this.scheduleScrollToBottom();
       },
       error: (err: any) => {
         console.error('Failed to load history', err);
@@ -315,41 +310,51 @@ export class AIChatComponent implements OnInit, AfterViewChecked {
 
     const question = this.userQuestion.trim();
     this.userQuestion = '';
-    
-    this.messages.push({
-      sender: 'user',
-      text: question,
-      timestamp: new Date()
-    });
+
+    this.messages = [
+      ...this.messages,
+      {
+        sender: 'user',
+        text: question,
+        timestamp: new Date()
+      }
+    ];
 
     this.isLoading = true;
     this.cdr.markForCheck();
-    
+
     this.aiChatService.askQuestion({
       projectId: this.projectId,
       question: question
     }).subscribe({
       next: (res: AIChatResponseDto) => {
-        this.messages.push({
-          sender: 'ai',
-          text: res.answer,
-          timestamp: new Date(res.createdAt),
-          retrievedChunks: res.retrievedChunks,
-          responseTimeMs: res.responseTimeMs,
-          model: res.model
-        });
-        this.isLoading = false;
-        this.scrollToBottom();
-      },
-      error: (err: any) => {
-        this.messages.push({
-          sender: 'ai',
-          text: err || 'Sorry, I encountered an error while formulating the answer.',
-          timestamp: new Date()
-        });
+        this.messages = [
+          ...this.messages,
+          {
+            sender: 'ai',
+            text: res.answer,
+            timestamp: new Date(res.createdAt),
+            retrievedChunks: res.retrievedChunks,
+            responseTimeMs: res.responseTimeMs,
+            model: res.model
+          }
+        ];
         this.isLoading = false;
         this.cdr.markForCheck();
-        this.scrollToBottom();
+        this.scheduleScrollToBottom();
+      },
+      error: (err: any) => {
+        this.messages = [
+          ...this.messages,
+          {
+            sender: 'ai',
+            text: err || 'Sorry, I encountered an error while formulating the answer.',
+            timestamp: new Date()
+          }
+        ];
+        this.isLoading = false;
+        this.cdr.markForCheck();
+        this.scheduleScrollToBottom();
       }
     });
   }
@@ -374,26 +379,28 @@ export class AIChatComponent implements OnInit, AfterViewChecked {
       question: lastQuestion
     }).subscribe({
       next: (res: AIChatResponseDto) => {
-        // Remove the old AI response and push the new one
-        if (this.messages[this.messages.length - 1].sender === 'ai') {
-          this.messages.pop();
+        const updatedMessages = [...this.messages];
+        if (updatedMessages.length > 0 && updatedMessages[updatedMessages.length - 1].sender === 'ai') {
+          updatedMessages.pop();
         }
-        this.messages.push({
-          sender: 'ai',
-          text: res.answer,
-          timestamp: new Date(res.createdAt),
-          retrievedChunks: res.retrievedChunks,
-          responseTimeMs: res.responseTimeMs,
-          model: res.model
-        });
+        this.messages = [
+          ...updatedMessages,
+          {
+            sender: 'ai',
+            text: res.answer,
+            timestamp: new Date(res.createdAt),
+            retrievedChunks: res.retrievedChunks,
+            responseTimeMs: res.responseTimeMs,
+            model: res.model
+          }
+        ];
         this.isLoading = false;
-        this.scrollToBottom();
+        this.cdr.markForCheck();
+        this.scheduleScrollToBottom();
       },
       error: (err: any) => {
-        if (this.messages[this.messages.length - 1].sender === 'ai') {
-          this.messages[this.messages.length - 1].isRegenerating = false;
-        }
         this.isLoading = false;
+        this.cdr.markForCheck();
         console.error(err);
       }
     });
@@ -410,9 +417,11 @@ export class AIChatComponent implements OnInit, AfterViewChecked {
     }
   }
 
-  private scrollToBottom(): void {
-    try {
-      this.messagesContainer.nativeElement.scrollTop = this.messagesContainer.nativeElement.scrollHeight;
-    } catch (err) {}
+  private scheduleScrollToBottom(): void {
+    Promise.resolve().then(() => {
+      try {
+        this.messagesContainer.nativeElement.scrollTop = this.messagesContainer.nativeElement.scrollHeight;
+      } catch (err) {}
+    });
   }
 }
